@@ -84,22 +84,28 @@ export const SNACKS = [
 export const N = SNACKS.length
 
 // ---------- traits from a tier list ----------
-// Each placement is centred on the person's own average row, so a list that is
-// generous everywhere is not read as "likes everything". A trait is the weighted
-// average of the centred rows of the snacks that carry it, pulled a little toward
-// neutral when few of them were placed, then stretched onto 0..15.
-const PRIOR = 1.5
-const GAIN = [6.6, 6.2, 7.6, 6.6, 5.4, 6.4, 7.8, 7.0] // tuned so the crowd uses most of 0..15
-const SHIFT = [0.7, -0.3, 1.8, -0.6, 0.6, 0.6, -2.0, 0.6] // and centres it near 7.5
+// A trait is read from what sits in the top and bottom rows, not from an average over
+// every snack that carries it: a salty S row means "salty", even if olives are in never.
+// For each trait: how much more of it the liked snacks carry than the deck does on
+// average (S counts four times an A), minus a smaller share of the same for the
+// disliked ones (never counts three times a C). B is neutral. Few placements pull the
+// result toward the middle. A list with everything in one row comes out flat.
+const BASE = [0, 1, 2, 3, 4, 5, 6, 7].map(t => SNACKS.reduce((a, s) => a + s.w[t], 0) / N)
+const UP = [0, 0, 0, 0, 1, 4] // by rating: A, S
+const DOWN = [0, 3, 1, 0, 0, 0] // by rating: never, C
+const DOWN_SHARE = 0.3
+const PRIOR = 2
+const GAIN = [5.6, 5, 5.2, 5, 8.5, 9, 6.2, 5.6] // tuned so a varied crowd uses most of 0..15
 export function traitsOf(ratings) {
-  const placed = []
-  ratings.forEach((r, i) => { if (r) placed.push(i) })
-  if (!placed.length) return new Array(8).fill(8)
-  const mean = placed.reduce((a, i) => a + ratings[i], 0) / placed.length
-  return TRAITS.map((_, t) => {
-    let s = 0, wsum = 0
-    placed.forEach(i => { const w = SNACKS[i].w[t]; if (w) { s += w * (ratings[i] - mean); wsum += w } })
-    const v = 7.5 + SHIFT[t] + GAIN[t] * s / (wsum + PRIOR)
+  return BASE.map((base, t) => {
+    let up = 0, upSum = 0, down = 0, downSum = 0
+    ratings.forEach((r, i) => {
+      if (!r) return
+      const x = SNACKS[i].w[t] - base
+      up += UP[r] * x; upSum += UP[r]
+      down += DOWN[r] * x; downSum += DOWN[r]
+    })
+    const v = 7.5 + GAIN[t] * (up / (upSum + PRIOR) - DOWN_SHARE * down / (downSum + PRIOR))
     return Math.max(0, Math.min(15, Math.round(v)))
   })
 }
@@ -151,11 +157,14 @@ export function readCode(input) {
       : `That code is from a page this one does not know (${r.page}). Snack Tiers codes start with ${PAGE_ID}.`)
   }
   const ratings = r.detail.length ? unpackBytes(r.detail) : null
+  // a long code carries the whole list, so its traits are always worked out afresh;
+  // links made before the scoring changed then read the same as new ones
+  const traits = ratings ? traitsOf(ratings) : r.traits
   return {
-    traits: r.traits,
+    traits,
     ratings,
-    short: r.short,
-    long: ratings ? longCode(r.traits, ratings) : null,
+    short: ratings ? shortCode(traits) : r.short,
+    long: ratings ? longCode(traits, ratings) : null,
     detailUnreadable: r.detail.length > 0 && !ratings
   }
 }

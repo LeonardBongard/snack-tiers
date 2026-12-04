@@ -715,7 +715,7 @@ as bytes:  {{ panel.payloadHex }}{{ panel.pay.k % 8 ? '\n(last byte padded with 
         </ul>
 
         <h3>How the twin is found</h3>
-        <p>Each snack carries some of the eight traits. Your rows, measured against your own average row, become eight numbers from 0 to 15. The twin is whoever in the simulated crowd is nearest in those eight numbers: first the people who share your sent bits (when your twin is among them), then a shrinking radius until ten or fewer remain, then the closest. Individual snacks are only used afterwards, to show what you share.</p>
+        <p>Each snack carries some of the eight traits. Your top rows decide most: a trait scores high when your S and A snacks carry more of it than the deck does on average (S counts most), and a little lower when your C and never rows are full of it. That gives eight numbers from 0 to 15. The twin is whoever in the simulated crowd is nearest in those eight numbers: first the people who share your sent bits (when your twin is among them), then a shrinking radius until ten or fewer remain, then the closest. Individual snacks are only used afterwards, to show what you share.</p>
         <button class="btn small" @click="forget">Forget me (clears code, storage and fragment)</button>
       </div>
     </div>
