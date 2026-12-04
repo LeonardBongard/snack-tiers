@@ -1,0 +1,13 @@
+{
+  "note": "Every round 2 page that produces a twin code is listed here. Trait order is fixed: it is the order of the 8 values in the code and the order of the spokes on the comparison chart, clockwise from the top.",
+  "pages": [
+    { "id": "sn2", "slug": "r01-snack-tiers",   "title": "Snack Tiers",    "traits": ["salty", "sweet", "crunchy", "soft", "spicy", "sour", "rich", "nostalgic"] },
+    { "id": "fi2", "slug": "r02-film-tiers",    "title": "Film Tiers",     "traits": ["comforting", "tense", "funny", "dark", "slow", "spectacular", "romantic", "strange"] },
+    { "id": "co2", "slug": "r03-comfort-tiers", "title": "Comfort Tiers",  "traits": ["quiet", "company", "outdoors", "routine", "warmth", "order", "novelty", "night"] },
+    { "id": "st2", "slug": "r04-style-tiers",   "title": "Style Tiers",    "traits": ["colourful", "dark", "loose", "tailored", "patterned", "sporty", "vintage", "minimal"] },
+    { "id": "so2", "slug": "r05-sound-tiers",   "title": "Sound Tiers",    "traits": ["fast", "bright", "high", "tense", "busy", "rough", "echoing", "percussive"] },
+    { "id": "be2", "slug": "r06-blind-ear",     "title": "Blind Ear",      "traits": ["fast", "bright", "high", "tense", "busy", "rough", "echoing", "percussive"] },
+    { "id": "am2", "slug": "r07-blind-places",  "title": "Blind Places",   "traits": ["natural", "mechanical", "human", "steady", "sparse", "low", "bright", "enclosed"] },
+    { "id": "rh2", "slug": "r08-blind-rhythm",  "title": "Blind Rhythm",   "traits": ["fast", "heavy", "swung", "steady", "sparse", "busy", "broken", "soft"] }
+  ]
+}
