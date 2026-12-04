@@ -6,7 +6,7 @@ import { TRAITS } from '../data.js'
 
 const props = defineProps({
   a: { type: Array, required: true },
-  b: { type: Array, required: true },
+  b: { type: Array, default: null },
   labelA: { type: String, default: 'You' },
   labelB: { type: String, default: 'Them' },
   title: { type: String, default: '' }
@@ -38,7 +38,7 @@ function smooth(vals) {
 }
 
 const pathA = computed(() => smooth(props.a))
-const pathB = computed(() => smooth(props.b))
+const pathB = computed(() => (props.b ? smooth(props.b) : ''))
 const rings = [3.75, 7.5, 11.25, 15].map(v => {
   const pts = TRAITS.map((_, i) => pt(i, v).map(f).join(','))
   return pts.join(' ')
@@ -52,8 +52,8 @@ const spokes = TRAITS.map((name, i) => {
   return { name, x, y, lx: lx + (anchor === 'start' ? -6 : anchor === 'end' ? 6 : 0), ly: ly + dy, anchor, i }
 })
 const ptsA = computed(() => props.a.map((v, i) => pt(i, v)))
-const ptsB = computed(() => props.b.map((v, i) => pt(i, v)))
-const desc = computed(() => TRAITS.map((t, i) => `${t}: ${props.labelA} ${props.a[i]}, ${props.labelB} ${props.b[i]}`).join('; '))
+const ptsB = computed(() => (props.b ? props.b.map((v, i) => pt(i, v)) : []))
+const desc = computed(() => TRAITS.map((t, i) => `${t}: ${props.labelA} ${props.a[i]}` + (props.b ? `, ${props.labelB} ${props.b[i]}` : '')).join('; '))
 </script>
 
 <template>
@@ -62,19 +62,20 @@ const desc = computed(() => TRAITS.map((t, i) => `${t}: ${props.labelA} ${props.
       <polygon v-for="(r, k) in rings" :key="k" :points="r" class="ring" :class="{ outer: k === 3 }" />
       <line v-for="s in spokes" :key="'s' + s.i" :x1="CX" :y1="CY" :x2="s.x" :y2="s.y" class="spoke" />
       <path :d="pathA" class="shape-a" />
-      <path :d="pathB" class="shape-b-halo" />
-      <path :d="pathB" class="shape-b" />
+      <path v-if="b" :d="pathB" class="shape-b-halo" />
+      <path v-if="b" :d="pathB" class="shape-b" />
       <circle v-for="(p, i) in ptsA" :key="'a' + i" :cx="p[0]" :cy="p[1]" r="3.6" class="dot-a" />
       <circle v-for="(p, i) in ptsB" :key="'b' + i" :cx="p[0]" :cy="p[1]" r="3.8" class="dot-b" />
       <g v-for="s in spokes" :key="'l' + s.i" class="lab">
         <text :x="s.lx" :y="s.ly" :text-anchor="s.anchor" class="lab-name">{{ s.name }}</text>
-        <text :x="s.lx" :y="s.ly + 16" :text-anchor="s.anchor" class="lab-val">{{ a[s.i] }} · {{ b[s.i] }}</text>
+        <text :x="s.lx" :y="s.ly + 16" :text-anchor="s.anchor" class="lab-val">{{ a[s.i] }}<template v-if="b"> · {{ b[s.i] }}</template></text>
       </g>
     </svg>
     <figcaption class="radar-legend">
       <span><svg width="30" height="16" aria-hidden="true"><rect x="2" y="2" width="26" height="12" rx="6" class="key-a" /></svg>{{ labelA }}</span>
-      <span><svg width="30" height="16" aria-hidden="true"><rect x="2" y="2" width="26" height="12" rx="6" class="key-b" /></svg>{{ labelB }}</span>
-      <small class="radar-note">Numbers under each trait: {{ labelA.toLowerCase() }} · {{ labelB.replace(/ \(.*\)/, '').toLowerCase() }}, out of 15.</small>
+      <span v-if="b"><svg width="30" height="16" aria-hidden="true"><rect x="2" y="2" width="26" height="12" rx="6" class="key-b" /></svg>{{ labelB }}</span>
+      <small v-if="b" class="radar-note">Numbers under each trait: {{ labelA.toLowerCase() }} · {{ labelB.toLowerCase() }}, out of 15.</small>
+      <small v-else class="radar-note">Numbers under each trait are out of 15.</small>
     </figcaption>
   </figure>
 </template>

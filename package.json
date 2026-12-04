@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 4301 --strictPort",
     "build": "vite build",
+    "board:add": "node scripts/board-add.mjs add",
+    "board:remove": "node scripts/board-add.mjs remove",
     "preview": "vite preview --host 127.0.0.1 --port 4301 --strictPort"
   },
   "dependencies": {

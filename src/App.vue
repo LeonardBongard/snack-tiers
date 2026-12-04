@@ -2,7 +2,7 @@
 import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import {
   TIERS, tierByValue, SNACKS, TRAITS, N, PAGE_ID, traitsOf, packBytes, shortCode, longCode, readCode,
-  coarse, visitorPayload, bitName, MIN_SHARED, makeCrowd, findTwin, CROWD_SIZE, DETAIL_BYTES
+  dist, DETAIL_BYTES
 } from './data.js'
 import Snack from './components/Snack.vue'
 import Radar from './components/Radar.vue'
@@ -10,8 +10,20 @@ import TierBoards from './components/TierBoards.vue'
 
 const MIN_TO_REVEAL = 12
 const LS_KEY = 'sn2-snack-tiers-remembered-code'
-const crowdData = makeCrowd()
-const CROWD_TXT = CROWD_SIZE.toLocaleString('en-GB')
+
+// ---------- the board: lists people chose to donate, one static file ----------
+// The same file for every visitor, fetched from this page's own address. The request
+// carries nothing about this visitor; the matching happens here in the tab.
+const board = ref(null) // null = still loading, [] = empty or unreachable
+async function loadBoard() {
+  try {
+    const res = await fetch('./board.json', { cache: 'no-cache' })
+    const data = await res.json()
+    const list = []
+    ;(data.codes || []).forEach(c => { try { const r = readCode(c); if (r.ratings) list.push(r) } catch (e) { /* skip a bad entry */ } })
+    board.value = list
+  } catch (e) { board.value = [] }
+}
 
 // ---------- state (in memory; the fragment holds the code) ----------
 const screen = ref('intro') // intro | tier | reveal | compare
@@ -54,6 +66,7 @@ function writeFragment() {
 }
 
 onMounted(() => {
+  loadBoard()
   const f = readFragment()
   let me = null
   try { if (f.me) me = readCode(f.me) } catch (e) { me = null }
@@ -240,29 +253,35 @@ function itemCompare(a, b) {
   return { shared, agreed, near, split }
 }
 
-// ---------- reveal (simulated twin) ----------
-const twin = computed(() => (screen.value === 'reveal' && placedCount.value ? findTwin(myTraits.value, crowdData) : null))
+// ---------- reveal (twin from the board) ----------
+const onBoard = computed(() => !!board.value?.some(e => e.long === myLong.value))
+const others = computed(() => (board.value || []).filter(e => e.long !== myLong.value))
+const twin = computed(() => {
+  if (screen.value !== 'reveal' || !placedCount.value || !others.value.length) return null
+  const all = others.value.map(p => ({ p, d: dist(myTraits.value, p.traits) })).sort((x, y) => x.d - y.d)
+  return { profile: all[0].p, d: all[0].d, n: all.length, nearly: all.filter(x => x !== all[0] && x.d <= all[0].d + 1).length }
+})
 const twinRatings = computed(() => twin.value?.profile.ratings || [])
 const twinItems = computed(() => itemCompare(ratings.value, twinRatings.value))
 const twinWords = computed(() => (twin.value ? traitSentences(myTraits.value, twin.value.profile.traits, { a: 'you', b: 'your twin' }) : null))
-const pct = (s, v) => Math.round(crowdData.freq[s.id][v] * 100)
-const rareAgreements = computed(() =>
+// the agreements that say most: the top and bottom rows first
+const topAgreements = computed(() =>
   twinItems.value.agreed
-    .map(s => ({ s, v: ratings.value[s.id], p: pct(s, ratings.value[s.id]) }))
-    .sort((x, y) => x.p - y.p || y.v - x.v)
+    .map(s => ({ s, v: ratings.value[s.id] }))
+    .sort((x, y) => Math.abs(y.v - 3) - Math.abs(x.v - 3) || y.v - x.v)
     .slice(0, 3))
 
-const perTrait = computed(() => (twin.value ? twin.value.d / Math.sqrt(8) : 0))
 const closenessText = computed(() => {
   const t = twin.value
   if (!t) return ''
-  const per = perTrait.value
-  if (per > 2.6)
-    return `Nobody here is very near you. The closest of ${CROWD_TXT} is still about ${per.toFixed(1)} points apart per trait, on a 0–15 scale. Your mix is unusual in this crowd, so this twin is the nearest neighbour rather than a mirror.`
+  const per = (t.d / Math.sqrt(8)).toFixed(1)
+  const apart = `about ${per} points apart per trait, on a 0–15 scale`
+  if (t.n === 1) return `There is only one other list on the board so far, so it is your twin by default: ${apart}.`
+  const count = `${t.n} other lists on the board`
+  if (per > 2.6) return `Nobody on the board is very near you yet. The closest of the ${count} is still ${apart}. The more lists are added, the closer a twin can get.`
   const how = per <= 0.8 ? 'Very close' : per <= 1.6 ? 'Close' : 'Fairly close'
-  const others = t.nearly === 0 ? 'Nobody else came that close.' :
-    t.nearly === 1 ? 'One other list came nearly as close.' : `${t.nearly} others came nearly as close.`
-  return `${how}: the nearest of ${CROWD_TXT} people here, on average ${per.toFixed(1)} points apart per trait on a 0–15 scale. ${others}`
+  const nearly = t.nearly === 0 ? 'Nobody else came that close.' : t.nearly === 1 ? 'One other list came nearly as close.' : `${t.nearly} others came nearly as close.`
+  return `${how}: the nearest of the ${count}, ${apart}. ${nearly}`
 })
 
 const splitText = computed(() => {
@@ -408,21 +427,12 @@ function forget() {
 const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join(' ')
 const panel = computed(() => {
   if (!showPrivacy.value) return null
-  const pay = visitorPayload(myTraits.value, crowdData)
-  const lv = coarse(myTraits.value)
-  const nearest = findTwin(myTraits.value, crowdData).profile
   const res = performance.getEntriesByType('resource').map(r => r.name)
   let ls = null
   try { ls = localStorage.getItem(LS_KEY) } catch (e) { ls = null }
   let ss = 0
   try { ss = sessionStorage.length } catch (e) { ss = 0 }
   return {
-    pay,
-    payloadHex: pay.bytes.length ? hex(pay.bytes) : '(nothing)',
-    sentBits: pay.sent.length ? pay.sent.join('').replace(/(.{8})(?=.)/, '$1 ') : '(no bits)',
-    bitRows: pay.all.map((v, i) => ({ i, name: bitName(i), v, sent: i < pay.k })),
-    levels: lv,
-    twinInSet: pay.candidates.includes(nearest),
     shortHex: hex(Uint8Array.from(myTraits.value.reduce((acc, v, i) => (i % 2 ? (acc[acc.length - 1] |= v, acc) : (acc.push(v << 4), acc)), []))),
     detailHex: hex(packBytes(ratings.value)),
     requestLine: `GET ${location.pathname}${location.search} HTTP/1.1\nHost: ${location.host}`,
@@ -450,6 +460,7 @@ const decoSnacks = [0, 6, 9, 42, 20, 23, 11, 37, 31, 34, 19, 45, 25, 50].map(i =
         <ul class="facts">
           <li><b>About two minutes.</b> {{ N }} snacks. Place at least {{ MIN_TO_REVEAL }}; more makes the match sharper.</li>
           <li><b>No account, no name.</b> Your list becomes a short code you can keep. Nothing is sent anywhere.</li>
+          <li><b>A twin from the board.</b> Your list is held against the lists other people chose to add, here on your device. Adding yours is up to you.</li>
           <li><b>Keyboard:</b> S A B C N (or 1–5) to place, X to skip, Z to undo.</li>
         </ul>
         <p v-if="pendingFriend" class="friend-note">Someone sent you their snack list. Make your own, and the two will be shown side by side.</p>
@@ -469,7 +480,7 @@ const decoSnacks = [0, 6, 9, 42, 20, 23, 11, 37, 31, 34, 19, 45, 25, 50].map(i =
         <span class="count">{{ placedCount }} placed · {{ order.length - pos }} left</span>
         <button class="btn small" :disabled="!history.length" @click="undo">Undo</button>
         <button class="btn small hot" :disabled="placedCount < MIN_TO_REVEAL" @click="reveal">
-          {{ placedCount < MIN_TO_REVEAL ? `Twin after ${MIN_TO_REVEAL - placedCount} more` : 'Show my twin →' }}
+          {{ placedCount < MIN_TO_REVEAL ? `Result after ${MIN_TO_REVEAL - placedCount} more` : 'Show my result →' }}
         </button>
       </header>
 
@@ -504,46 +515,66 @@ const decoSnacks = [0, 6, 9, 42, 20, 23, 11, 37, 31, 34, 19, 45, 25, 50].map(i =
     <!-- REVEAL -->
     <section v-else-if="screen === 'reveal'" class="reveal">
       <div class="sheet head">
-        <p class="sim-flag">This twin is simulated. It is one of {{ CROWD_TXT }} made-up tier lists generated in your browser, not a real person. For a real one, send your list to a friend below.</p>
         <p v-if="pendingFriend" class="friend-note">A code someone gave you is waiting.
           <button class="btn small" @click="openCompare(true)">Compare with it →</button></p>
-        <h1 class="title-sticker small"><span>YOUR SNACK</span><span>TWIN</span></h1>
-        <p class="sub"><span class="mono">{{ twin?.profile.label }}</span></p>
-        <p class="big">{{ closenessText }}</p>
-        <ol class="funnel" aria-label="How the twin was found">
-          <li v-for="(st, i) in twin?.steps" :key="i"><b>{{ st.n.toLocaleString('en-GB') }}</b><span>{{ st.label }}</span></li>
-        </ol>
+        <template v-if="twin">
+          <h1 class="title-sticker small"><span>YOUR SNACK</span><span>TWIN</span></h1>
+          <p class="sub">A real list from the board. It comes with no name, and neither does yours.</p>
+          <p class="big">{{ closenessText }}</p>
+        </template>
+        <template v-else>
+          <h1 class="title-sticker small"><span>YOUR SNACK</span><span>SHAPE</span></h1>
+          <p v-if="board === null" class="big">Looking at the board…</p>
+          <p v-else-if="onBoard" class="big">Yours is the only list on the board so far. A twin shows up here as soon as someone else adds theirs.</p>
+          <p v-else class="big">Nobody is on the board yet, so there is no twin to show. Add your list below and you are the first one somebody can match.</p>
+        </template>
       </div>
 
       <div class="sheet chart-sheet">
-        <h2>Your shape and theirs</h2>
-        <Radar :a="myTraits" :b="twin.profile.traits" label-a="You" label-b="Twin (simulated)" title="You and your simulated twin" />
-        <p class="chart-words">{{ twinWords.closeTxt }} {{ twinWords.farTxt }}</p>
+        <h2>{{ twin ? 'Your shape and theirs' : 'Your shape' }}</h2>
+        <Radar :a="myTraits" :b="twin ? twin.profile.traits : null" label-a="You" label-b="Twin" :title="twin ? 'You and your twin' : 'Your snack traits'" />
+        <p v-if="twin" class="chart-words">{{ twinWords.closeTxt }} {{ twinWords.farTxt }}</p>
       </div>
 
-      <div v-if="rareAgreements.length" class="sheet agreements">
-        <h2>Where you match, specifically</h2>
-        <p class="lead">{{ leadText }}</p>
-        <ul>
-          <li v-for="r in rareAgreements" :key="r.s.id">
-            <span class="sticker mid" :style="{ background: bg(r.s), '--r': rot(r.s.id) + 'deg' }"><Snack :draw="r.s.draw" /></span>
-            <span>You both put <b>{{ r.s.name }}</b> in <b>{{ tierWord(r.v) }}</b>.
-              <template v-if="r.p < 30"> Only {{ r.p }}% of the crowd did.</template>
-              <template v-else> So did {{ r.p }}% of the crowd, so you’re in good company.</template></span>
-          </li>
-        </ul>
+      <template v-if="twin">
+        <div v-if="topAgreements.length" class="sheet agreements">
+          <h2>Where you match, specifically</h2>
+          <p class="lead">{{ leadText }}</p>
+          <ul>
+            <li v-for="r in topAgreements" :key="r.s.id">
+              <span class="sticker mid" :style="{ background: bg(r.s), '--r': rot(r.s.id) + 'deg' }"><Snack :draw="r.s.draw" /></span>
+              <span>You both put <b>{{ r.s.name }}</b> in <b>{{ tierWord(r.v) }}</b>.</span>
+            </li>
+          </ul>
+        </div>
+        <p v-else class="sheet lead">{{ leadText }}</p>
+
+        <TierBoards :a="ratings" :b="twinRatings" label-a="You" label-b="Twin" only-placed-by-a
+                    :split-id="twinItems.split && twinItems.split.d >= 2 ? twinItems.split.s.id : -1" />
+
+        <div v-if="twinItems.split" class="sheet split-box">
+          <h2>The one big difference</h2>
+          <p><span class="sticker mid" :style="{ background: bg(twinItems.split.s), '--r': '-4deg' }"><Snack :draw="twinItems.split.s.draw" /></span>{{ splitText }}</p>
+        </div>
+
+        <p class="closing">That’s the whole thing. Nothing to answer, nobody to message. It’s just good to know a list like yours isn’t strange.</p>
+      </template>
+
+      <div class="sheet donate">
+        <template v-if="onBoard">
+          <h2>Your list is on the board</h2>
+          <p>Other people’s lists are held against it, and one of them may get you as their twin. To take it off again, ask the person who runs this page.</p>
+        </template>
+        <template v-else>
+          <h2>Add your list to the board?</h2>
+          <p>Only if you want to. The board is a public file of snack lists with no names. With yours on it, someone else can find you as their twin, and anyone can read the list itself.</p>
+          <p>Nothing is added automatically. The board is kept by hand: send your code to the person who runs this page, usually whoever sent you the link, and they add it.</p>
+          <div class="code-row">
+            <button class="btn hot" @click="shareLink(longLink, 'donate', 'Please add my snack list to the Snack Tiers board.')">
+              {{ copied === 'donate' ? 'Link copied ✓' : canShare ? 'Send my list for the board →' : 'Copy my link for the board' }}</button>
+          </div>
+        </template>
       </div>
-      <p v-else class="sheet lead">{{ leadText }}</p>
-
-      <TierBoards :a="ratings" :b="twinRatings" label-a="You" label-b="Twin" only-placed-by-a
-                  :split-id="twinItems.split && twinItems.split.d >= 2 ? twinItems.split.s.id : -1" />
-
-      <div v-if="twinItems.split" class="sheet split-box">
-        <h2>The one big difference</h2>
-        <p><span class="sticker mid" :style="{ background: bg(twinItems.split.s), '--r': '-4deg' }"><Snack :draw="twinItems.split.s.draw" /></span>{{ splitText }}</p>
-      </div>
-
-      <p class="closing">That’s the whole thing. Nothing to answer, nobody to message. It’s just good to know a list like yours isn’t strange.</p>
 
       <div class="sheet compare-cta">
         <h2>Compare with a friend</h2>
@@ -617,7 +648,7 @@ const decoSnacks = [0, 6, 9, 42, 20, 23, 11, 37, 31, 34, 19, 45, 25, 50].map(i =
 
         <div class="code-row">
           <button class="btn go" @click="runCompare">Compare</button>
-          <button class="btn small" @click="leaveCompare">{{ hasMine ? '← Back to my twin' : '← Back' }}</button>
+          <button class="btn small" @click="leaveCompare">{{ hasMine ? '← Back to my result' : '← Back' }}</button>
           <button v-if="!hasMine" class="btn small" @click="start">Make my own list first</button>
         </div>
         <p class="note">Codes ignore capitals and spaces, and read O as 0 and I or L as 1. A typo is caught by the last two characters.</p>
@@ -656,29 +687,9 @@ const decoSnacks = [0, 6, 9, 42, 20, 23, 11, 37, 31, 34, 19, 45, 25, 50].map(i =
       <div class="sheet privacy" role="dialog" aria-modal="true" aria-label="What would leave your device">
         <button class="btn small close" @click="showPrivacy = false">Close ✕</button>
         <h2>What would leave your device</h2>
-        <p class="zero">This page: nothing. <b>0 bytes.</b></p>
-        <p>The page is plain files, and its security policy (<code>connect-src 'none'</code>) stops it from sending anything after it loads. The twin was found against a simulated crowd generated in this tab.</p>
-
-        <h3>If this were a real service: {{ panel.pay.k }} bits</h3>
-        <p>To find real people near you, a real service would need to receive something. Each trait is cut to 2 bits (16 bits in all, ordered high bits first). The service publishes a <b>bit budget</b>, the same for everyone, and your browser sends only that many bits from the front, fewer if that would leave you in a group of under {{ MIN_SHARED }}.</p>
-        <dl class="budget">
-          <div><dt>Budget</dt><dd>{{ panel.pay.budget }} of 16 bits</dd></div>
-          <div><dt>Sent for you</dt><dd>{{ panel.pay.k }} bits</dd></div>
-          <div><dt>Shared by</dt><dd>{{ panel.pay.candidates.length }} of {{ CROWD_TXT }}</dd></div>
-        </dl>
-        <pre>bits sent: {{ panel.sentBits }}
-as bytes:  {{ panel.payloadHex }}{{ panel.pay.k % 8 ? '\n(last byte padded with zeros)' : '' }}</pre>
-        <p v-if="panel.pay.k < panel.pay.budget">Your full {{ panel.pay.budget }}-bit prefix would be shared by fewer than {{ MIN_SHARED }} people here, so your browser sends only {{ panel.pay.k }}.</p>
-        <details><summary>Which bit is which</summary>
-          <table class="payload">
-            <tr><th>#</th><th>bit</th><th>value</th><th></th></tr>
-            <tr v-for="r in panel.bitRows" :key="r.i" :class="{ unsent: !r.sent }"><td>{{ r.i + 1 }}</td><td>{{ r.name }}</td><td>{{ r.v }}</td><td>{{ r.sent ? 'sent' : 'kept' }}</td></tr>
-          </table>
-        </details>
-        <p>The mock server would hand back the {{ panel.pay.candidates.length }} people who share those bits; the narrowing to your twin then happens here in your browser.
-          <template v-if="!panel.twinInSet"> Your nearest match here happens to sit just outside that group, so this prototype still shows the nearest of everyone; a real service would need a second, wider ask for that.</template></p>
-        <p><b>The budget grows as more people join:</b> with a bigger crowd, every prefix is shared by more people, so more bits can be sent without singling anyone out.</p>
-        <p class="mock-note">Server half: mocked in your browser (labelled mock, no network involved).</p>
+        <p class="zero">About you: nothing. <b>0 bytes.</b></p>
+        <p>After loading, the page fetches one more file from its own address: the board (<code>board.json</code>). It is the same file for everyone, and asking for it says nothing about your list. The page’s security policy (<code>connect-src 'self'</code>) blocks every other address. Your twin is picked here, in this tab.</p>
+        <p>Your list reaches the board only if you send your code to the person who runs this page and they add it.</p>
 
         <h3>Your codes (they leave only if you give them away)</h3>
         <p>Short code <code>{{ myShort }}</code>: your 8 trait values, 4 bits each.</p>
@@ -715,7 +726,7 @@ as bytes:  {{ panel.payloadHex }}{{ panel.pay.k % 8 ? '\n(last byte padded with 
         </ul>
 
         <h3>How the twin is found</h3>
-        <p>Each snack carries some of the eight traits. Your top rows decide most: a trait scores high when your S and A snacks carry more of it than the deck does on average (S counts most), and a little lower when your C and never rows are full of it. That gives eight numbers from 0 to 15. The twin is whoever in the simulated crowd is nearest in those eight numbers: first the people who share your sent bits (when your twin is among them), then a shrinking radius until ten or fewer remain, then the closest. Individual snacks are only used afterwards, to show what you share.</p>
+        <p>Each snack carries some of the eight traits. Your top rows decide most: a trait scores high when your S and A snacks carry more of it than the deck does on average (S counts most), and a little lower when your C and never rows are full of it. That gives eight numbers from 0 to 15. The twin is the list on the board nearest to yours in those eight numbers. Individual snacks are only used afterwards, to show what you share.</p>
         <button class="btn small" @click="forget">Forget me (clears code, storage and fragment)</button>
       </div>
     </div>
